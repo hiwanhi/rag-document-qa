@@ -1,0 +1,15 @@
+# 环境变量与密钥
+.env
+
+# 本地索引与缓存
+storage/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+
+# 系统
+.DS_Store
