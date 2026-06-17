@@ -1,9 +1,9 @@
-"""命令行入口：建索引、单次提问、交互式问答。
+"""Command-line entry point: build index, ask once, or interactive chat.
 
-用法：
-    python app.py ingest sample_docs        # 建立/更新索引
-    python app.py ask "你的问题"             # 单次提问
-    python app.py chat                       # 进入交互式问答
+Usage:
+    python app.py ingest sample_docs        # build/update the index
+    python app.py ask "your question"        # ask a single question
+    python app.py chat                       # enter interactive Q&A
 """
 from __future__ import annotations
 
@@ -16,7 +16,7 @@ def cmd_ingest(args: argparse.Namespace) -> None:
     from src.ingest import build_index
 
     stats = build_index(args.source)
-    print("索引建立完成：")
+    print("Index built:")
     print(json.dumps(stats, ensure_ascii=False, indent=2))
 
 
@@ -32,10 +32,10 @@ def cmd_chat(_: argparse.Namespace) -> None:
     from src.query import RagEngine
 
     engine = RagEngine()
-    print("进入交互式问答（输入 q 或 quit 退出）\n")
+    print("Interactive Q&A (type q or quit to exit)\n")
     while True:
         try:
-            q = input("你> ").strip()
+            q = input("you> ").strip()
         except (EOFError, KeyboardInterrupt):
             print()
             break
@@ -46,38 +46,38 @@ def cmd_chat(_: argparse.Namespace) -> None:
         try:
             ans = engine.ask(q)
             _print_answer(ans)
-        except Exception as err:  # CLI 层兜底，单次出错不退出会话
-            print(f"[出错] {err}\n")
+        except Exception as err:  # CLI-level guard: a single error won't end the session
+            print(f"[error] {err}\n")
 
 
 def _print_answer(ans) -> None:
-    print(f"\n答案：{ans.answer}\n")
-    print("引用来源：")
+    print(f"\nAnswer: {ans.answer}\n")
+    print("Sources:")
     for s in ans.sources:
-        print(f"  - {s['source']} (chunk {s['chunk_index']}, 相似度 {s['score']})")
-    print(f"\n本次累计 token：{ans.tokens_used['total_tokens']}\n")
+        print(f"  - {s['source']} (chunk {s['chunk_index']}, score {s['score']})")
+    print(f"\nTokens used so far: {ans.tokens_used['total_tokens']}\n")
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="RAG 文档问答工具")
+    parser = argparse.ArgumentParser(description="RAG document Q&A tool")
     sub = parser.add_subparsers(dest="command", required=True)
 
-    p_ingest = sub.add_parser("ingest", help="对文档目录建立索引")
-    p_ingest.add_argument("source", help="文档文件或目录路径")
+    p_ingest = sub.add_parser("ingest", help="build an index from a docs directory")
+    p_ingest.add_argument("source", help="document file or directory path")
     p_ingest.set_defaults(func=cmd_ingest)
 
-    p_ask = sub.add_parser("ask", help="单次提问")
-    p_ask.add_argument("question", help="你的问题")
+    p_ask = sub.add_parser("ask", help="ask a single question")
+    p_ask.add_argument("question", help="your question")
     p_ask.set_defaults(func=cmd_ask)
 
-    p_chat = sub.add_parser("chat", help="交互式问答")
+    p_chat = sub.add_parser("chat", help="interactive Q&A")
     p_chat.set_defaults(func=cmd_chat)
 
     args = parser.parse_args()
     try:
         args.func(args)
     except Exception as err:
-        print(f"错误：{err}", file=sys.stderr)
+        print(f"Error: {err}", file=sys.stderr)
         sys.exit(1)
 
 

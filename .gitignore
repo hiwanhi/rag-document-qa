@@ -1,7 +1,7 @@
-# 环境变量与密钥
+# Environment variables and secrets
 .env
 
-# 本地索引与缓存
+# Local index and cache
 storage/
 
 # Python
@@ -11,5 +11,5 @@ __pycache__/
 venv/
 *.egg-info/
 
-# 系统
+# OS
 .DS_Store

@@ -1,9 +1,10 @@
-"""OpenAI 封装层：统一处理 客户端创建 / 重试 / 成本统计 / 嵌入缓存。
+"""OpenAI wrapper: unified client creation / retries / cost tracking / embedding cache.
 
-设计目标（也是给客户看的卖点）：
-1. 成本控制：嵌入结果落盘缓存，重复内容不再重复付费；维护 token 预算闸门。
-2. 健壮性：网络抖动自动重试，错误信息清晰可读。
-3. 可替换：通过 base_url 支持任意 OpenAI 兼容网关。
+Design goals (also the selling points for clients):
+1. Cost control: persist embedding results to a cache so repeat content is never
+   paid for twice; enforce a token-budget gate.
+2. Resilience: automatic retries on transient network errors, with clear messages.
+3. Swappable: supports any OpenAI-compatible gateway via base_url.
 """
 from __future__ import annotations
 
@@ -19,7 +20,8 @@ from .config import settings
 
 
 class CostTracker:
-    """简单的 token 计数 + 预算闸门。生产中可换成上报到监控系统。"""
+    """Simple token counter + budget gate. In production this can report to a
+    monitoring system instead."""
 
     def __init__(self, budget: int) -> None:
         self.budget = budget
@@ -32,11 +34,11 @@ class CostTracker:
         return self.prompt_tokens + self.completion_tokens + self.embedding_tokens
 
     def ensure_within_budget(self) -> None:
-        # 超预算直接抛错，避免「跑飞」产生意外账单
+        # Raise once over budget to avoid runaway, surprise bills
         if self.total >= self.budget:
             raise RuntimeError(
-                f"已达到 token 预算上限 ({self.budget})，为防止超支已停止调用。"
-                f"可在 .env 调高 TOKEN_BUDGET。"
+                f"Token budget limit reached ({self.budget}); stopping calls to "
+                f"prevent overspend. Raise TOKEN_BUDGET in .env to continue."
             )
 
     def summary(self) -> dict[str, int]:
@@ -49,7 +51,8 @@ class CostTracker:
 
 
 class EmbeddingCache:
-    """把 文本哈希 -> 向量 持久化到本地 JSON，重复内容零成本命中。"""
+    """Persists text-hash -> vector to a local JSON file; repeat content is a
+    zero-cost cache hit."""
 
     def __init__(self, path: str) -> None:
         self.path = Path(path)
@@ -58,7 +61,7 @@ class EmbeddingCache:
             try:
                 self._cache = json.loads(self.path.read_text(encoding="utf-8"))
             except (json.JSONDecodeError, OSError):
-                # 缓存损坏不应让整个程序崩溃，丢弃重建即可
+                # A corrupt cache should not crash the program; drop and rebuild
                 self._cache = {}
 
     @staticmethod
@@ -86,7 +89,7 @@ class LLMClient:
         self.cost = CostTracker(settings.token_budget)
         self.embed_cache = EmbeddingCache(settings.embed_cache_path)
 
-    # ---- 通用重试包装：处理限流 / 超时这类可恢复错误 ----
+    # ---- Generic retry wrapper: handles recoverable rate-limit / timeout errors ----
     def _with_retry(self, fn, *, max_attempts: int = 4):
         delay = 1.0
         last_err: Exception | None = None
@@ -96,14 +99,14 @@ class LLMClient:
             except (RateLimitError, APITimeoutError) as err:
                 last_err = err
                 time.sleep(delay)
-                delay *= 2  # 指数退避
+                delay *= 2  # exponential backoff
             except APIError as err:
-                # 其它 API 错误一般不可重试，直接抛出清晰信息
-                raise RuntimeError(f"OpenAI API 调用失败：{err}") from err
-        raise RuntimeError(f"重试 {max_attempts} 次后仍失败：{last_err}")
+                # Other API errors are generally not retryable; surface clearly
+                raise RuntimeError(f"OpenAI API call failed: {err}") from err
+        raise RuntimeError(f"Still failing after {max_attempts} retries: {last_err}")
 
     def embed(self, texts: list[str]) -> list[list[float]]:
-        """批量嵌入，自动走缓存，只对未命中的文本发起请求。"""
+        """Batch-embed, going through the cache; only request texts that miss."""
         self.cost.ensure_within_budget()
         results: list[list[float] | None] = [None] * len(texts)
         to_request: list[tuple[int, str]] = []
@@ -132,7 +135,7 @@ class LLMClient:
         return [r for r in results if r is not None]
 
     def chat(self, system: str, user: str) -> str:
-        """单轮对话生成答案。"""
+        """Single-turn answer generation."""
         self.cost.ensure_within_budget()
         resp = self._with_retry(
             lambda: self.client.chat.completions.create(
@@ -141,7 +144,7 @@ class LLMClient:
                     {"role": "system", "content": system},
                     {"role": "user", "content": user},
                 ],
-                temperature=0.1,  # 问答场景要稳定、少发挥
+                temperature=0.1,  # Q&A should be stable, low creativity
             )
         )
         usage = resp.usage

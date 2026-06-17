@@ -1,7 +1,7 @@
-"""文档摄入：读取文件 -> 切分成块 -> 嵌入 -> 存入向量库。
+"""Document ingestion: read files -> chunk -> embed -> store in the vector store.
 
-支持 .txt / .md / .pdf。切分采用「按字符滑动窗口 + 重叠」，
-简单稳健，避免在句子中间硬切丢失上下文。
+Supports .txt / .md / .pdf. Chunking uses a sliding character window with overlap:
+simple and robust, and avoids cutting mid-sentence and losing context.
 """
 from __future__ import annotations
 
@@ -15,28 +15,28 @@ SUPPORTED_SUFFIXES = {".txt", ".md", ".pdf"}
 
 
 def _read_file(path: Path) -> str:
-    """根据后缀读取纯文本内容。"""
+    """Read plain text content based on file suffix."""
     if path.suffix.lower() == ".pdf":
         try:
             from pypdf import PdfReader
         except ImportError as err:
             raise RuntimeError(
-                "读取 PDF 需要 pypdf，请先 pip install pypdf"
+                "Reading PDFs requires pypdf; run: pip install pypdf"
             ) from err
         reader = PdfReader(str(path))
         return "\n".join(page.extract_text() or "" for page in reader.pages)
-    # 文本类直接按 UTF-8 读，容错非法字符
+    # Text files: read as UTF-8, tolerating invalid characters
     return path.read_text(encoding="utf-8", errors="ignore")
 
 
 def _chunk_text(text: str, size: int, overlap: int) -> list[str]:
-    """滑动窗口切分，相邻块保留 overlap 个字符的重叠。"""
+    """Sliding-window chunking; adjacent chunks share `overlap` characters."""
     text = text.strip()
     if not text:
         return []
     chunks: list[str] = []
     start = 0
-    step = max(size - overlap, 1)  # 防止 overlap >= size 造成死循环
+    step = max(size - overlap, 1)  # prevent an infinite loop when overlap >= size
     while start < len(text):
         chunk = text[start : start + size].strip()
         if chunk:
@@ -46,10 +46,11 @@ def _chunk_text(text: str, size: int, overlap: int) -> list[str]:
 
 
 def collect_documents(source: str) -> list[Path]:
-    """支持传入单个文件或目录；目录则递归收集受支持的文件。"""
+    """Accepts a single file or a directory; a directory is scanned recursively for
+    supported files."""
     p = Path(source)
     if not p.exists():
-        raise FileNotFoundError(f"路径不存在：{source}")
+        raise FileNotFoundError(f"Path not found: {source}")
     if p.is_file():
         return [p] if p.suffix.lower() in SUPPORTED_SUFFIXES else []
     return [
@@ -59,11 +60,11 @@ def collect_documents(source: str) -> list[Path]:
 
 
 def build_index(source: str) -> dict:
-    """主流程：收集 -> 切分 -> 嵌入 -> 落盘。返回统计信息。"""
+    """Main flow: collect -> chunk -> embed -> persist. Returns stats."""
     files = collect_documents(source)
     if not files:
         raise RuntimeError(
-            f"在 {source} 下没有找到可处理的文档（支持 {SUPPORTED_SUFFIXES}）"
+            f"No processable documents found under {source} (supported: {SUPPORTED_SUFFIXES})"
         )
 
     llm = LLMClient()
@@ -79,9 +80,9 @@ def build_index(source: str) -> dict:
             all_meta.append({"source": str(f), "chunk_index": idx, "text": chunk})
 
     if not all_chunks:
-        raise RuntimeError("文档内容为空，无法建立索引。")
+        raise RuntimeError("Document content is empty; cannot build an index.")
 
-    # 分批嵌入，避免单次请求过大
+    # Embed in batches to avoid oversized single requests
     batch = 64
     vectors: list[list[float]] = []
     for i in range(0, len(all_chunks), batch):
